@@ -25,8 +25,8 @@ tested on the [Leonardo](https://www.hpc.cineca.it/systems/hardware/leonardo/) H
 </div>
 
 > [!WARNING]
-> Domyn Forge is at an early stage of development and has not been used during production, and TorchTitan, which it builds on, is evolving quickly.
-> Interfaces, configs and defaults may change between versions, and some combinations of features are not tested yet.
+> Domyn Forge is at an early stage of development and TorchTitan, which it builds on, is evolving quickly. Interfaces,
+> configs and defaults may change between versions, and some combinations of features have not been tested in production yet.
 
 ---
 
@@ -34,7 +34,7 @@ tested on the [Leonardo](https://www.hpc.cineca.it/systems/hardware/leonardo/) H
 
 | | |
 | --- | --- |
-| 🧠 **Model** | DomynEdge for TorchTitan: hybrid sliding-window / global attention with per-layer head size, QK norm and tied embeddings. Flavors: `edgethinker` (full model) and `debugmodel` (small, for smoke tests). Varlen and flex attention backends. |
+| 🧠 **Model** | DomynEdge for TorchTitan with hybrid sliding-window / global attention with per-layer head size, QK norm and tied embeddings. The flavors available are `edgethinker` (full model) and `debugmodel` (small, for smoke tests), with varlen and flex attention backends. |
 | 🔤 **Tokenizers** | The pretraining, midtraining and post-training tokenizers in [`assets/domyn-edge/tokenizers/`](assets/domyn-edge/tokenizers/). |
 | 📦 **Data** | A map-style dataloader for pretokenized `*.arrow` shards: memory-mapped, shuffled, exactly resumable from checkpoints, with per-role loss masking for fine-tuning. |
 | 🚀 **Training** | Example files to launch on one node with [`train.sh`](scripts/launch/train.sh) or on several with Slurm through [`train.sbatch`](scripts/launch/train.sbatch). |
@@ -47,7 +47,7 @@ tested on the [Leonardo](https://www.hpc.cineca.it/systems/hardware/leonardo/) H
 
 ```bash
 uv sync
-# Tokenize and pack TorchTitan's c4_test sample into data/, which debug.py reads.
+# Tokenize and pack TorchTitan's c4_test sample into data/.
 uv run scripts/data/pack_c4_test.py
 NGPU=2 ./scripts/launch/train.sh scripts/launch/configs/domynedge/debug.py --training.steps 5
 ```
@@ -66,12 +66,12 @@ the full TorchTitan `Trainer.Config`, and calls `run(TRAIN_CONFIG)`. Start from
    For fine-tuning, set `dataloader.loss_enabled_turns` to the roles to train on (default: `["assistant"]`).
    To use TorchTitan's default text dataloader instead, replace `dataloader` in the config with
    `HuggingFaceTextDataLoader.Config(...)` from `torchtitan.hf_datasets.text_datasets`; it tokenizes raw text on the
-   fly, so it does not need pretokenized shards (and has no per-role loss masking).
+   fly, so it does not need pretokenized shards.
 3. **Starting weights** — either a TorchTitan (DCP) checkpoint, or a Hugging Face checkpoint loaded with
    `checkpoint.initial_load_path` and `checkpoint.initial_load_in_hf=True`.
-   Remember that a Hugging Face export keeps only the tokenizer's rows of the embeddings (115269 for the bundled
-   tokenizers), while `edgethinker` trains with 115328: build the model with the export's vocabulary size, e.g.
-   `model_registry("edgethinker", vocab_size=115269)`, or the load fails with a size mismatch.
+   A Hugging Face export keeps only the tokenizer's rows of the embeddings (115269 for the bundled tokenizers),
+   while `edgethinker` trains with 115328 for efficiency. To load an export, build the model with its vocabulary
+   size, e.g. `model_registry("edgethinker", vocab_size=115269)`, or the load fails with a size mismatch.
 
 Then launch it on one node, overriding any field from the command line:
 
@@ -138,12 +138,6 @@ Then try the converted model with [`generate.py`](scripts/huggingface/generate.p
 uv run scripts/huggingface/generate.py --input-dir hf-checkpoints/edgethinker --prompt "The capital of Italy is"
 ```
 
-> [!CAUTION]
-> With recent PyTorch nightlies, generation with the KV cache (the `transformers` default) degenerates after the
-> first new token, because `varlen_attn` now aligns the causal mask of a single decoding query to the first cached
-> key. Full forward passes are not affected. Until the modeling code is fixed, check generations with
-> `model.generate(..., use_cache=False)`.
-
 See [scripts/huggingface/README.md](scripts/huggingface/README.md) for all options.
 
 ---
@@ -165,7 +159,7 @@ uv run pre-commit run --all-files
 ```
 
 GPU tests are skipped without CUDA, including in pre-commit and CI. See [tests/README.md](tests/README.md)
-for what each test covers and how to run the GPU tests on Leonardo with Slurm.
+for what each test covers and how to run the GPU tests.
 
 TorchTitan is pinned in `[tool.uv.sources]` in [`pyproject.toml`](pyproject.toml).
 
