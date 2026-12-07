@@ -3,7 +3,7 @@
 
 """Conversion of a DomynEdge HF checkpoint to a LiteRT-LM bundle with `scripts/litert/convert.py`.
 
-The CPU tests check the checkpoint staging and the option checks, and need neither LiteRT nor a checkpoint. The
+The CPU tests check the options and the packaged chat template, and need neither LiteRT nor a checkpoint. The
 conversion tests need the LiteRT toolchain (see `scripts/litert/README.md`) and are skipped without it.
 """
 
@@ -17,18 +17,25 @@ import shutil
 
 import click
 import pytest
-import rich.console
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 HF_ASSETS_DIR = REPO_ROOT / "assets" / "domyn-edge" / "hf"
+MODELING_FILES = ("configuration_domynedge.py", "modeling_domynedge.py")
+AUTO_MAP = {
+    "AutoConfig": "configuration_domynedge.DomynEdgeConfig",
+    "AutoModel": "modeling_domynedge.DomynEdgeModel",
+    "AutoModelForCausalLM": "modeling_domynedge.DomynEdgeForCausalLM",
+}
 TOKENIZER_DIR = REPO_ROOT / "assets" / "domyn-edge" / "tokenizers" / "pretraining"
 POSTTRAINING_TOKENIZER_DIR = REPO_ROOT / "assets" / "domyn-edge" / "tokenizers" / "posttraining"
 CONTINUATION_CASES = pathlib.Path(__file__).parent / "assets" / "litert_continuation_cases.jsonl"
 
-# The released checkpoint the limit was measured on. Three exports of its INT4 bundle added +0.167 to +0.169 nats per
-# continuation token over the BF16 source (macOS arm64, CPU); LiteRT-LM scores vary by about 0.003 between runs.
+# The released checkpoint the limit was measured on. Its INT4 bundle adds +0.163 nats per continuation token over the
+# BF16 source (perplexity 6.62 to 7.79 on the 259 scored tokens); LiteRT-LM scores vary by about 0.003 between runs. The
+# revision is the first with this repository's v5 modeling files: the earlier ones attend with variable-length flash
+# attention, whose `torch.nonzero` the export cannot trace. The weights are the same since the October release.
 SFT_REPO = "domyn/Domyn-Edge-SFT"
-SFT_REVISION = "bfdad8935eede2977b2293b9754597529b21e55c"
+SFT_REVISION = "d4b028edf7fc895a7e2e41df7d46cdafb40fb56e"
 SFT_WEIGHTS_SHA256 = {
     "model-00001-of-00001.safetensors": "4165d20e57a8f6b6c3349644a5c76cb5fbfbe94b20e958a45af64420128d5e77",
 }
@@ -52,81 +59,6 @@ def load_litert_convert_module():
 convert = load_litert_convert_module()
 
 
-def legacy_config(**overrides):
-    """A config in the released checkpoint's form, with flash-style windows and a top-level `rope_theta`."""
-    config = {
-        "model_type": "domynedge",
-        "num_hidden_layers": 4,
-        "window_sizes": [[1024, 0], [-1, 0], [1024, 0], [-1, 0]],
-        "rope_theta": 10000.0,
-    }
-    return {**config, **overrides}
-
-
-def test_canonical_config_converts_flash_windows():
-    config = convert.canonical_config(legacy_config())
-    assert "window_sizes" not in config
-    assert config["layer_types"] == ["sliding_attention", "full_attention"] * 2
-    # The flash window counts the preceding tokens; transformers also counts the current one.
-    assert config["sliding_window"] == 1025
-    assert config["rope_parameters"] == {"rope_type": "default", "rope_theta": 10000.0}
-    assert "rope_theta" not in config
-    assert config["auto_map"] == convert.AUTO_MAP
-
-
-def test_canonical_config_without_local_windows():
-    config = convert.canonical_config(legacy_config(window_sizes=[[-1, 0]] * 4))
-    assert config["layer_types"] == ["full_attention"] * 4
-    assert config["sliding_window"] is None
-
-
-def test_canonical_config_keeps_a_canonical_config():
-    """A config written by `scripts/huggingface/convert.py` is kept as it is, apart from `auto_map`."""
-    canonical = {
-        "model_type": "domynedge",
-        "num_hidden_layers": 2,
-        "layer_types": ["sliding_attention", "full_attention"],
-        "sliding_window": 1025,
-        "rope_parameters": {"rope_type": "default", "rope_theta": 10000.0},
-    }
-    assert convert.canonical_config(canonical) == {**canonical, "auto_map": convert.AUTO_MAP}
-
-
-@pytest.mark.parametrize(
-    ("overrides", "message"),
-    [
-        ({"model_type": "llama"}, "DomynEdge"),
-        ({"window_sizes": [[1024, 0]] * 3}, "one window per layer"),
-        ({"window_sizes": [[1024, 1]] * 4}, "causal"),
-        ({"window_sizes": [[1024, 0], [512, 0], [-1, 0], [-1, 0]]}, "same window size"),
-    ],
-)
-def test_canonical_config_rejects_unsupported_windows(overrides, message):
-    with pytest.raises(ValueError, match=message):
-        convert.canonical_config(legacy_config(**overrides))
-
-
-def test_stage_checkpoint_links_weights_and_copies_modeling(tmp_path):
-    source = tmp_path / "source"
-    source.mkdir()
-    (source / "config.json").write_text(json.dumps(legacy_config()))
-    (source / "model.safetensors").write_bytes(b"weights")
-    for name in ("tokenizer.json", "tokenizer_config.json"):
-        (source / name).write_text("{}")
-    staged = tmp_path / "staged"
-    console = rich.console.Console(quiet=True)
-
-    convert.stage_checkpoint(console, source, staged, HF_ASSETS_DIR)
-
-    assert (staged / "model.safetensors").is_symlink()
-    assert (staged / "model.safetensors").read_bytes() == b"weights"
-    for name in convert.MODELING_FILES:
-        assert (staged / name).read_bytes() == (HF_ASSETS_DIR / name).read_bytes()
-    assert json.loads((staged / "config.json").read_text())["sliding_window"] == 1025
-    with pytest.raises(FileExistsError):
-        convert.stage_checkpoint(console, source, staged, HF_ASSETS_DIR)
-
-
 @pytest.mark.parametrize(
     "messages",
     [
@@ -147,39 +79,24 @@ def test_chat_template_matches_the_sft_template_without_thinking(messages):
     tokenizer = transformers.AutoTokenizer.from_pretrained(POSTTRAINING_TOKENIZER_DIR)
     options = {"tokenize": False, "add_generation_prompt": True}
     expected = tokenizer.apply_chat_template(messages, enable_thinking=False, **options)
-    packaged = tokenizer.apply_chat_template(messages, chat_template=convert.CHAT_TEMPLATE, **options)
+    packaged = tokenizer.apply_chat_template(messages, chat_template=convert.CHAT_TEMPLATE.read_text(), **options)
     assert packaged == expected
-
-
-def test_converter_options_reject_flags_the_compilation_does_not_set():
-    """LiteRT Torch flags the separate compilation process would drop must fail the conversion."""
-    assert convert.converter_options(
-        enable_x64=False, debug_dir="debug", _litert_converter_flags={"fold_fp16_casts_into_fully_connected": True}
-    ) == {
-        "enable_x64": False,
-        "fold_fp16_resource_casts": True,
-        "debug_dir": "debug",
-        "extra_flags": {"fold_fp16_casts_into_fully_connected": True},
-    }
-    with pytest.raises(RuntimeError, match="enable_debug"):
-        convert.converter_options(enable_debug=True)
-    with pytest.raises(RuntimeError, match="debug_options"):
-        convert.converter_options(_litert_converter_flags={"debug_options": {"enable_timing": True}})
 
 
 @pytest.mark.parametrize(
     ("options", "message"),
     [
-        (["--prefill-lengths=64"], "Prefill lengths"),
+        (["--prefill-lengths=0"], "Prefill lengths"),
         (["--cache-length=512", "--prefill-lengths=1024"], "Prefill lengths"),
         (["--cache-length=4096"], "context limit"),
+        (["--quantization-recipe=missing.json"], "quantization recipe"),
     ],
 )
 def test_main_rejects_options_the_export_cannot_use(tmp_path, options, message):
     model_dir = tmp_path / "model"
     model_dir.mkdir()
     (model_dir / "config.json").write_text(json.dumps({"max_position_embeddings": 2048}))
-    arguments = [f"--model-dir={model_dir}", f"--output-dir={tmp_path / 'out'}", f"--assets-dir={HF_ASSETS_DIR}"]
+    arguments = [f"--model-dir={model_dir}", f"--output-dir={tmp_path / 'out'}"]
     with pytest.raises(click.BadParameter, match=message):
         convert.main([*arguments, *options], standalone_mode=False)
     assert not (tmp_path / "out").exists()
@@ -187,7 +104,7 @@ def test_main_rejects_options_the_export_cannot_use(tmp_path, options, message):
 
 def test_main_refuses_an_existing_output_dir(tmp_path):
     (tmp_path / "out").mkdir()
-    arguments = [f"--model-dir={tmp_path}", f"--output-dir={tmp_path / 'out'}", f"--assets-dir={HF_ASSETS_DIR}"]
+    arguments = [f"--model-dir={tmp_path}", f"--output-dir={tmp_path / 'out'}"]
     with pytest.raises(click.BadParameter, match="already exists"):
         convert.main(arguments, standalone_mode=False)
 
@@ -201,7 +118,7 @@ def build_tiny_checkpoint(output_dir: pathlib.Path) -> pathlib.Path:
     import transformers
 
     output_dir.mkdir(parents=True)
-    for name in convert.MODELING_FILES:
+    for name in MODELING_FILES:
         shutil.copyfile(HF_ASSETS_DIR / name, output_dir / name)
     for name in ("tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "generation_config.json"):
         shutil.copyfile(TOKENIZER_DIR / name, output_dir / name)
@@ -210,7 +127,7 @@ def build_tiny_checkpoint(output_dir: pathlib.Path) -> pathlib.Path:
         json.dumps(
             {
                 "model_type": "domynedge",
-                "auto_map": convert.AUTO_MAP,
+                "auto_map": AUTO_MAP,
                 "vocab_size": len(tokenizer),
                 "hidden_size": 128,
                 "intermediate_size": 256,
@@ -313,7 +230,7 @@ def bundle_continuation_nll(bundle: pathlib.Path, cases, max_num_tokens: int, ca
 
 
 @requires_litert
-def test_tiny_model_conversion(tmp_path, monkeypatch):
+def test_tiny_model_conversion(tmp_path):
     """Without quantization, the bundle gives the HF model's continuation loss, past the sliding window too.
 
     Quantization is turned off so the comparison measures the conversion alone: on random weights the INT4 error is
@@ -323,28 +240,26 @@ def test_tiny_model_conversion(tmp_path, monkeypatch):
     """
     import transformers
 
-    monkeypatch.setattr(convert, "QUANTIZATION_RECIPE", [])
     model_dir = build_tiny_checkpoint(tmp_path / "hf")
     output_dir = tmp_path / "litert"
     convert.main(
         [
             f"--model-dir={model_dir}",
             f"--output-dir={output_dir}",
-            f"--assets-dir={HF_ASSETS_DIR}",
             "--cache-length=512",
             "--prefill-lengths=128",
             "--prefill-lengths=256",
+            "--quantization-recipe=none",
         ],
         standalone_mode=False,
     )
     bundle = output_dir / "model.litertlm"
     assert bundle.is_file()
-    tokenizer = transformers.AutoTokenizer.from_pretrained(model_dir)
+    tokenizer = transformers.AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
     cases = list(read_cases(tokenizer, read_rows(with_long_rows=True)))
     sliding_window = json.loads((model_dir / "config.json").read_text())["sliding_window"]
     assert max(len(prefix_ids) + len(target_ids) for *_, prefix_ids, target_ids in cases) > 4 * sliding_window
 
-    # The source, not the staged copy, so that a staging error shows up too.
     source = source_continuation_nll(model_dir, cases)
     converted = bundle_continuation_nll(bundle, cases, max_num_tokens=512, cache_dir=tmp_path / "cache")
     for (name, *_, target_ids), source_loss, bundle_loss in zip(cases, source, converted, strict=True):
@@ -359,8 +274,8 @@ def test_domyn_edge_sft_continuation_loss(tmp_path):
     """The INT4 bundle of the released checkpoint loses at most MAX_NLL_INCREASE nats per continuation token.
 
     Needs `domyn/Domyn-Edge-SFT` at SFT_REVISION, in the local Hugging Face cache or in the directory named by the
-    DOMYN_EDGE_SFT_DIR environment variable (`hf download --local-dir`). The export peaks at 19 to 21 GiB of RAM and
-    needs four times the weights' size plus 2 GiB of free disk.
+    DOMYN_EDGE_SFT_DIR environment variable (`hf download --local-dir`). The export needs tens of GiB of RAM and four
+    times the weights' size plus 2 GiB of free disk.
     """
     import huggingface_hub
     import transformers
@@ -380,14 +295,10 @@ def test_domyn_edge_sft_continuation_loss(tmp_path):
             assert hashlib.file_digest(weights, "sha256").hexdigest() == expected, f"{name} is not at {SFT_REVISION}"
 
     output_dir = tmp_path / "litert"
-    convert.main(
-        [f"--model-dir={snapshot}", f"--output-dir={output_dir}", f"--assets-dir={HF_ASSETS_DIR}"],
-        standalone_mode=False,
-    )
-    staged = output_dir / "hf"
-    tokenizer = transformers.AutoTokenizer.from_pretrained(staged)
+    convert.main([f"--model-dir={snapshot}", f"--output-dir={output_dir}"], standalone_mode=False)
+    tokenizer = transformers.AutoTokenizer.from_pretrained(snapshot, trust_remote_code=True)
     cases = list(read_cases(tokenizer, read_rows()))
-    source = source_continuation_nll(staged, cases)
+    source = source_continuation_nll(snapshot, cases)
     bundle = bundle_continuation_nll(
         output_dir / "model.litertlm", cases, max_num_tokens=512, cache_dir=tmp_path / "cache"
     )

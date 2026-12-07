@@ -41,6 +41,21 @@ torch-nightly = [
 vllm = [
     "vllm==0.33.0",
 ]
+# On-device export (scripts/litert): LiteRT Torch pins its own torch, from the CPU index below.
+litert = [
+    "litert-torch==0.10.0",
+    # LiteRT Torch pins torch below 2.15; the version is left to it.
+    "torch",
+    # LiteRT Torch 0.10.0 packages the bundle with the 0.18 API of litert-lm-builder (0.19 renames `TfLiteModelType`).
+    "litert-lm-builder==0.18.1",
+    # The runtime, for the conversion tests. The 0.18.1 runtime mis-scores continuations (`run_text_scoring`), so it
+    # is pinned apart from the builder; the `litert-lm` package would tie the two together.
+    "litert-lm-api==0.19.1",
+    # TensorFlow writes the TFLite decoder. With the 2.22 release, the KV cache tensors of every signature share a
+    # name, which LiteRT Quantizer rejects (`Tensor name kv_cache_k_0 is not unique`); this nightly prefixes them
+    # with the signature name.
+    "tf-nightly==2.23.0.dev20261109",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -59,17 +74,30 @@ prerelease = "allow"
 constraint-dependencies = ["nodejs-wheel-binaries<25"]
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 default-groups = ["dev", "torch-nightly"]
-conflicts = [[{ group = "torch-nightly" }, { group = "vllm" }]]
+conflicts = [
+    [{ group = "torch-nightly" }, { group = "vllm" }],
+    [{ group = "torch-nightly" }, { group = "litert" }],
+    [{ group = "vllm" }, { group = "litert" }],
+]
 
 [tool.uv.sources]
 torchtitan = { git = "https://github.com/pytorch/torchtitan", tag = "v0.3.0" }
-# Only the nightly group comes from the nightly index; vLLM's torch comes from PyPI.
-torch = { index = "pytorch-nightly", group = "torch-nightly" }
+# Only the nightly group comes from the nightly index; vLLM's torch comes from PyPI, and the LiteRT export, which
+# runs on CPU, takes the CPU build.
+torch = [
+    { index = "pytorch-nightly", group = "torch-nightly" },
+    { index = "pytorch-cpu", group = "litert" },
+]
 triton = { index = "pytorch-nightly", group = "torch-nightly" }
 
 [[tool.uv.index]]
 name = "pytorch-nightly"
 url = "https://download.pytorch.org/whl/nightly/cu130"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.pytest.ini_options]
