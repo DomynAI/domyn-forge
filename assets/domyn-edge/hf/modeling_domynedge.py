@@ -15,6 +15,7 @@ import torch
 import torch.nn.attention.varlen
 import transformers
 import transformers.modeling_outputs
+from packaging import version
 from transformers.masking_utils import create_causal_mask, create_sliding_window_causal_mask, flash_attention_mask
 from transformers.modeling_flash_attention_utils import (
     _is_packed_sequence,
@@ -29,6 +30,10 @@ from transformers.utils.generic import can_return_tuple, merge_with_config_defau
 from transformers.utils.output_capturing import capture_outputs
 
 from .configuration_domynedge import DomynEdgeConfig
+
+# transformers 5.24 renamed `past_key_values` to `cache`, in the mask functions and in the model outputs (the old
+# name is removed in 5.40).
+_CACHE_NAME = "cache" if version.parse(transformers.__version__).release >= (5, 24) else "past_key_values"
 
 
 class DomynEdgeFeedForward(torch.nn.Module):
@@ -359,13 +364,20 @@ class DomynEdgeModel(DomynEdgePreTrainedModel):
         self,
         input_ids: torch.LongTensor | None = None,
         attention_mask: torch.Tensor | dict[str, torch.Tensor] | None = None,
-        past_key_values: transformers.Cache | None = None,
         inputs_embeds: torch.Tensor | None = None,
         position_ids: torch.Tensor | None = None,
         use_cache: bool | None = None,
+        past_key_values: transformers.Cache | None = None,
+        cache: transformers.Cache | None = None,
         **kwargs,
     ) -> transformers.modeling_outputs.BaseModelOutputWithPast:
-        """Run the decoder stack and return the final hidden states (and the cache when `use_cache` is set)."""
+        """Run the decoder stack and return the final hidden states (and the cache when `use_cache` is set).
+
+        `cache` is the name transformers >= 5.24 uses (e.g. in `generate`), `past_key_values` the older one.
+        """
+        if past_key_values is None:
+            past_key_values = cache
+
         if (input_ids is None) ^ (inputs_embeds is not None):
             msg = "You must specify exactly one of input_ids or inputs_embeds"
             raise ValueError(msg)
@@ -388,7 +400,7 @@ class DomynEdgeModel(DomynEdgePreTrainedModel):
                 "config": self.config,
                 "inputs_embeds": inputs_embeds,
                 "attention_mask": attention_mask,
-                "past_key_values": past_key_values,
+                _CACHE_NAME: past_key_values,
                 "position_ids": position_ids,
             }
             causal_mask_mapping = {"full_attention": create_causal_mask(**mask_kwargs)}
@@ -411,7 +423,7 @@ class DomynEdgeModel(DomynEdgePreTrainedModel):
         hidden_states = self.norm(hidden_states)
         return transformers.modeling_outputs.BaseModelOutputWithPast(
             last_hidden_state=hidden_states,
-            past_key_values=past_key_values if use_cache else None,
+            **{_CACHE_NAME: past_key_values if use_cache else None},
         )
 
 
@@ -441,14 +453,18 @@ class DomynEdgeForCausalLM(DomynEdgePreTrainedModel, transformers.GenerationMixi
         labels: torch.LongTensor | None = None,
         use_cache: bool | None = None,
         logits_to_keep: int | torch.Tensor = 0,
+        cache: transformers.Cache | None = None,
         **kwargs,
     ) -> transformers.modeling_outputs.CausalLMOutputWithPast:
-        """Compute logits for the last `logits_to_keep` positions, plus the loss when `labels` are given."""
+        """Compute logits for the last `logits_to_keep` positions, plus the loss when `labels` are given.
+
+        `cache` is the name transformers >= 5.24 uses (e.g. in `generate`), `past_key_values` the older one.
+        """
         outputs = self.model(
             input_ids=input_ids,
             attention_mask=attention_mask,
             position_ids=position_ids,
-            past_key_values=past_key_values,
+            past_key_values=cache if past_key_values is None else past_key_values,
             inputs_embeds=inputs_embeds,
             use_cache=use_cache,
             **kwargs,
@@ -467,7 +483,7 @@ class DomynEdgeForCausalLM(DomynEdgePreTrainedModel, transformers.GenerationMixi
         return transformers.modeling_outputs.CausalLMOutputWithPast(
             loss=loss,
             logits=logits,
-            past_key_values=outputs.past_key_values,
+            **{_CACHE_NAME: getattr(outputs, _CACHE_NAME)},
             hidden_states=outputs.hidden_states,
             attentions=outputs.attentions,
         )
