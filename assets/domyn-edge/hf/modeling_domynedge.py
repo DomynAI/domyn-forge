@@ -30,6 +30,11 @@ from transformers.utils.output_capturing import capture_outputs
 
 from .configuration_domynedge import DomynEdgeConfig
 
+PRE_TRANSFORMERS_5_24 = [int(p) for p in transformers.__version__.split(".", 2)[:2]] < [
+    5,
+    24,
+]  # before 5.24 cache was called past_key_values
+
 
 class DomynEdgeFeedForward(torch.nn.Module):
     def __init__(self, config):
@@ -228,9 +233,11 @@ class DomynEdgeAttention(torch.nn.Module):
         hidden_states: torch.Tensor,
         position_embeddings: tuple[torch.Tensor, torch.Tensor],
         attention_mask: torch.Tensor | None,
-        past_key_values: transformers.Cache | None = None,
+        cache: transformers.Cache | None = None,
         **kwargs,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        if cache is None:  # compat for transformers < 5.24
+            cache = kwargs.get("past_key_values")
         batch_size, sequence_length, _ = hidden_states.shape
         query_shape = (batch_size, sequence_length, self.config.num_attention_heads, self.head_dim)
         key_value_shape = (batch_size, sequence_length, self.config.num_key_value_heads, self.head_dim)
@@ -243,8 +250,8 @@ class DomynEdgeAttention(torch.nn.Module):
             cos, sin = position_embeddings
             query_states, key_states = apply_rotary_pos_emb(query_states, key_states, cos, sin)
 
-        if past_key_values is not None:
-            key_states, value_states = past_key_values.update(key_states, value_states, self.layer_idx)
+        if cache is not None:
+            key_states, value_states = cache.update(key_states, value_states, self.layer_idx)
 
         # `get_interface` handles a None implementation, despite its `str` annotation
         attention_interface: typing.Callable = ALL_ATTENTION_FUNCTIONS.get_interface(
@@ -288,15 +295,18 @@ class DomynEdgeDecoderLayer(torch.nn.Module):
         self,
         hidden_states: torch.Tensor,
         attention_mask: torch.Tensor | None = None,
-        past_key_values: transformers.Cache | None = None,
+        cache: transformers.Cache | None = None,
         position_embeddings: tuple[torch.Tensor, torch.Tensor] | None = None,
         **kwargs,
     ) -> torch.Tensor:
+        if cache is None:  # compat for transformers < 5.24
+            cache = kwargs.get("past_key_values")
+
         # Self Attention
         attn_output, _ = self.attention(
             hidden_states=self.pre_attention_norm(hidden_states),
             attention_mask=attention_mask,
-            past_key_values=past_key_values,
+            cache=cache,
             position_embeddings=position_embeddings,
             **kwargs,
         )
@@ -313,7 +323,7 @@ class DomynEdgePreTrainedModel(transformers.PreTrainedModel):
     base_model_prefix = "model"
     supports_gradient_checkpointing = False
     _no_split_modules = ["DomynEdgeDecoderLayer"]
-    _skip_keys_device_placement = ["past_key_values"]
+    _skip_keys_device_placement = ["past_key_values", "cache"]
     _supports_flash_attn = True
     _supports_sdpa = True
     _supports_flex_attn = True
@@ -352,13 +362,15 @@ class DomynEdgeModel(DomynEdgePreTrainedModel):
         self,
         input_ids: torch.LongTensor | None = None,
         attention_mask: torch.Tensor | dict[str, torch.Tensor] | None = None,
-        past_key_values: transformers.Cache | None = None,
+        cache: transformers.Cache | None = None,
         inputs_embeds: torch.Tensor | None = None,
         position_ids: torch.Tensor | None = None,
         use_cache: bool | None = None,
         **kwargs,
     ) -> transformers.modeling_outputs.BaseModelOutputWithPast:
         """Run the decoder stack and return the final hidden states (and the cache when `use_cache` is set)."""
+        if cache is None:  # compat for transformers < 5.24
+            cache = kwargs.get("past_key_values")
         if (input_ids is None) ^ (inputs_embeds is not None):
             msg = "You must specify exactly one of input_ids or inputs_embeds"
             raise ValueError(msg)
@@ -367,11 +379,11 @@ class DomynEdgeModel(DomynEdgePreTrainedModel):
             inputs_embeds = self.embed_tokens(input_ids)
         assert inputs_embeds is not None
 
-        if use_cache and past_key_values is None:
-            past_key_values = transformers.DynamicCache(config=self.config)
+        if use_cache and cache is None:
+            cache = transformers.DynamicCache(config=self.config)
 
         if position_ids is None:
-            past_seen_tokens = past_key_values.get_seq_length() if past_key_values is not None else 0
+            past_seen_tokens = cache.get_seq_length() if cache is not None else 0
             position_ids = torch.arange(inputs_embeds.shape[1], device=inputs_embeds.device) + past_seen_tokens
             position_ids = position_ids.unsqueeze(0)
 
@@ -381,9 +393,13 @@ class DomynEdgeModel(DomynEdgePreTrainedModel):
                 "config": self.config,
                 "inputs_embeds": inputs_embeds,
                 "attention_mask": attention_mask,
-                "past_key_values": past_key_values,
                 "position_ids": position_ids,
             }
+            if not PRE_TRANSFORMERS_5_24:
+                mask_kwargs["cache"] = cache
+            else:
+                mask_kwargs["past_key_values"] = cache
+
             causal_mask_mapping = {"full_attention": create_causal_mask(**mask_kwargs)}
             if self.has_sliding_layers:
                 causal_mask_mapping["sliding_attention"] = create_sliding_window_causal_mask(**mask_kwargs)
@@ -397,15 +413,22 @@ class DomynEdgeModel(DomynEdgePreTrainedModel):
                 attention_mask=causal_mask_mapping[self.config.layer_types[i]],
                 position_embeddings=position_embeddings,
                 position_ids=position_ids,
-                past_key_values=past_key_values,
+                cache=cache,
                 **kwargs,
             )
 
         hidden_states = self.norm(hidden_states)
-        return transformers.modeling_outputs.BaseModelOutputWithPast(
+
+        output = transformers.modeling_outputs.BaseModelOutputWithPast(
             last_hidden_state=hidden_states,
-            past_key_values=past_key_values if use_cache else None,
         )
+        if not use_cache:
+            cache = None
+        if not PRE_TRANSFORMERS_5_24:
+            output.cache = cache
+        else:
+            output.past_key_values = cache
+        return output
 
 
 class DomynEdgeForCausalLM(DomynEdgePreTrainedModel, transformers.GenerationMixin):
@@ -429,7 +452,7 @@ class DomynEdgeForCausalLM(DomynEdgePreTrainedModel, transformers.GenerationMixi
         input_ids: torch.LongTensor | None = None,
         attention_mask: torch.Tensor | None = None,
         position_ids: torch.LongTensor | None = None,
-        past_key_values: transformers.Cache | None = None,
+        cache: transformers.Cache | None = None,
         inputs_embeds: torch.FloatTensor | None = None,
         labels: torch.LongTensor | None = None,
         use_cache: bool | None = None,
@@ -437,11 +460,13 @@ class DomynEdgeForCausalLM(DomynEdgePreTrainedModel, transformers.GenerationMixi
         **kwargs,
     ) -> transformers.modeling_outputs.CausalLMOutputWithPast:
         """Compute logits for the last `logits_to_keep` positions, plus the loss when `labels` are given."""
+        if cache is None:  # compat for transformers < 5.24
+            cache = kwargs.get("past_key_values")
         outputs = self.model(
             input_ids=input_ids,
             attention_mask=attention_mask,
             position_ids=position_ids,
-            past_key_values=past_key_values,
+            cache=cache,
             inputs_embeds=inputs_embeds,
             use_cache=use_cache,
             **kwargs,
@@ -457,13 +482,17 @@ class DomynEdgeForCausalLM(DomynEdgePreTrainedModel, transformers.GenerationMixi
             else None
         )
 
-        return transformers.modeling_outputs.CausalLMOutputWithPast(
+        return_value = transformers.modeling_outputs.CausalLMOutputWithPast(
             loss=loss,
             logits=logits,
-            past_key_values=outputs.past_key_values,
             hidden_states=outputs.hidden_states,
             attentions=outputs.attentions,
         )
+        if not PRE_TRANSFORMERS_5_24:
+            return_value.cache = outputs.cache
+        else:
+            return_value.past_key_values = outputs.past_key_values
+        return return_value
 
 
 __all__ = [
