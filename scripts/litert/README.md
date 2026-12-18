@@ -17,16 +17,17 @@ these settings:
 | KV cache | 2,048 tokens, the bundle's limit for prompt and answer together |
 | Decoder weights | INT4, blockwise (block 32), symmetric (OCTAV), from [`quantization_recipe.json`](quantization_recipe.json) |
 | Embeddings | INT8, channelwise, in a separate embedder model (inside the decoder, the recipe would leave the table in BF16) |
-| Activations | BF16 |
+| Precision | Exported in BF16 (`model_dtype`), with a BF16 KV cache; the decoder takes FP32 embeddings and returns FP32 logits |
 | Chat template | ChatML with the Domyn Edge system prompt, reasoning off ([`chat_template.jinja`](chat_template.jinja)) |
 | Stop token | The tokenizer's end-of-turn token |
 | Start token | None: LiteRT-LM prepends the start token to every prompt, and the chat template already opens with `<|im_start|>`, the SFT tokenizer's BOS |
 
 The script writes the bundle metadata (the chat template, the stop and pad tokens and the token limit) itself, with
 LiteRT Torch's `litert_lm_llm_metadata_override`. The metadata LiteRT Torch builds is wrong for this checkpoint in two
-ways: it takes the stop token from the generation config of a model built on the meta device, which has none, so the
-runtime refuses to create a session; and it declares `<|im_start|>` as the start token because the chat template
-opens with it, so the runtime would prepend a second one to every prompt.
+ways: it takes the stop token from the generation config it derives from `config.json`, which declares no token ids,
+so the runtime refuses to create a session; and it declares `<|im_start|>`, the tokenizer's BOS, as the start token
+because the chat template opens with it, so the runtime would prepend a second one to every prompt. The override
+replaces LiteRT Torch's metadata as a whole, so the script writes the stop token too, from the tokenizer.
 
 After packaging, the script reads the bundle metadata back and fails if the chat template, the start and stop tokens
 or the token limit are not the expected ones.
@@ -41,19 +42,25 @@ torch nightly. On Linux x86_64:
 UV_PROJECT_ENVIRONMENT=.venv-litert uv sync --no-group torch-nightly --group litert
 ```
 
-On macOS (arm64), run the group in a Linux container. With [Podman](https://podman.io/), from the repository root:
+On macOS (arm64), use the Linux image of [`Dockerfile`](Dockerfile), which installs the locked group at build time.
+With [Podman](https://podman.io/), from the repository root (the root `.dockerignore` keeps the build context to
+`pyproject.toml` and `uv.lock`):
+
+```bash
+podman build --platform linux/amd64 -f scripts/litert/Dockerfile -t domyn-forge-litert .
+```
+
+Build it again when `uv.lock` changes. The image runs the repository mounted at `/work` and shares the Hugging Face
+cache with the host; its environment is in `/opt/venv` and does not touch `.venv`:
 
 ```bash
 podman run --rm -it --platform linux/amd64 \
-    -v "$PWD":/work -w /work \
+    -v "$PWD":/work \
     -v ~/.cache/huggingface:/root/.cache/huggingface \
-    -e UV_PROJECT_ENVIRONMENT=/opt/venv \
-    ghcr.io/astral-sh/uv:python3.13-trixie \
-    bash -c 'uv sync --no-group torch-nightly --group litert && exec bash'
+    domyn-forge-litert
 ```
 
-The container shares the repository and the Hugging Face cache with the host; its environment is created in the
-container and does not touch `.venv`. The export of `Domyn-Edge-SFT` peaks at 27 GiB of memory while the decoder is
+Docker takes the same commands. The export of `Domyn-Edge-SFT` peaks at 27 GiB of memory while the decoder is
 quantized, more than a default Podman machine has: give it 32 GiB with `podman machine set --memory 32768` before
 starting the machine. Under Rosetta it takes about 15 minutes on an M4 Pro. The export deletes about 26 GiB of
 temporary files at the end; on a shared host directory the virtual machine keeps them allocated until its page
@@ -61,7 +68,7 @@ cache is dropped (`echo 3 > /proc/sys/vm/drop_caches` in a privileged container)
 
 ## Usage
 
-In the environment above (in the container, drop `UV_PROJECT_ENVIRONMENT`):
+In the environment above (in the container, drop `UV_PROJECT_ENVIRONMENT`, which the image sets):
 
 ```bash
 hf download domyn/Domyn-Edge-SFT --revision d4b028edf7fc895a7e2e41df7d46cdafb40fb56e --local-dir Domyn-Edge-SFT
@@ -122,9 +129,20 @@ attention.
 ## Tests
 
 [`tests/test_litert_conversion.py`](../../tests/test_litert_conversion.py) checks the options and the packaged chat
-template on CPU, checks that an unquantized bundle of a random 4-layer DomynEdge gives the HF model's continuation
-loss, and measures the continuation loss the INT4 bundle of the released checkpoint adds over its BF16 source. See
+template on CPU. With the LiteRT toolchain, it compares an unquantized bundle of a random 4-layer DomynEdge with the
+HF model (continuation loss, each side's most likely next token in the other's top 5 at every position, and greedy
+decoding), and the INT4 bundle of the released checkpoint with its BF16 source. See
 [tests/README.md](../../tests/README.md).
 
-On the released checkpoint (revision `d4b028e`), the 2.35 GiB INT4 bundle adds 0.163 nats per continuation token over
-the BF16 source on the 20 test cases (259 tokens, perplexity 6.62 to 7.79); the test's limit is 0.2.
+On the released checkpoint (revision `d4b028e`), on the 20 continuation cases (259 tokens), the 2.35 GiB INT4 bundle:
+
+| Check | Measured | Test limit |
+| --- | --- | --- |
+| Continuation loss added over the BF16 source | 0.163 nats per token (perplexity 6.62 to 7.79) | 0.2 |
+| Tokens where the most likely next token is the source's | 81.5% (211 of 259) | 75% |
+| Tokens where the source's most likely token is in the bundle's top 5 | 98.8% (256 of 259) | — |
+| Greedy answers to six short questions, through the chat template | All six are the source's | All six |
+
+The recipe computes in integers, so LiteRT-LM's prefill signatures and its token-by-token decoding round
+differently: on single tokens of this bundle, the two differ by up to 1.2 nats, against 0.02 without quantization.
+The top-token agreement is measured with decoding only.

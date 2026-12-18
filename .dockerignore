@@ -1,0 +1,6 @@
+# Container builds from the repository root (scripts/litert/Dockerfile) need only the lock files. Podman on macOS
+# copies the whole build context into its virtual machine, so the rest (.git, virtual environments, caches,
+# checkpoints) stays out of it.
+*
+!pyproject.toml
+!uv.lock

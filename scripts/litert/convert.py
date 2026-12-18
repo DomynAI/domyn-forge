@@ -45,9 +45,11 @@ def write_llm_metadata(tokenizer, cache_length, path):
     """Write the `LlmMetadata` to package in the bundle: the chat template, the stop and pad tokens, the token limit.
 
     The metadata LiteRT Torch builds is wrong for this checkpoint in two ways. It takes the stop token from the
-    generation config of a model built on the meta device, which has none, so the runtime refuses to create a session.
-    And it declares `<|im_start|>` as the start token because the chat template opens with it, so the runtime would
-    prepend a second one to every prompt.
+    generation config it derives from `config.json`, which declares no token ids, so the bundle has no stop token and
+    the runtime refuses to create a session. And it declares `<|im_start|>`, the tokenizer's BOS, as the start token
+    because the chat template opens with it, so the runtime would prepend a second one to every prompt. The override
+    replaces LiteRT Torch's metadata as a whole, so it also carries the stop token, from the tokenizer: the same token
+    once `config.json` declares it.
 
     Args:
         tokenizer: The checkpoint's tokenizer, for the stop and pad token ids
