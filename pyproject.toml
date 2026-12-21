@@ -42,15 +42,13 @@ torch-nightly = [
 torch-nightly-rocm = [
     "torch==2.16.0.dev20261019+rocm10.1",
     # Pulled in by the torch wheel. Listed so that uv takes them from the ROCm index (sources apply to direct
-    # dependencies only); the wheel pins their versions. Only the data-center GPUs are kept, see
+    # dependencies only); the wheel pins their versions. Only the tested GPU is kept, see
     # `override-dependencies`.
     "triton-rocm",
     "rocm",
     "rocm-sdk-core",
     "rocm-sdk-libraries",
     "rocm-sdk-device-gfx90a",
-    "rocm-sdk-device-gfx942",
-    "rocm-sdk-device-gfx950",
 ]
 # Serving tests (tests/test_deployed_checkpoint.py): vLLM pins its own torch
 vllm = [
@@ -75,9 +73,9 @@ constraint-dependencies = ["nodejs-wheel-binaries<25"]
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 default-groups = ["dev", "torch-nightly"]
 # The ROCm torch wheel requires the ROCm runtime for every AMD GPU architecture (`rocm[device-all]`). Keep only the
-# data-center ones: MI200 (gfx90a), MI300 (gfx942) and MI350 (gfx950). For another AMD GPU, add its `device-<gfx>`
-# extra here and its `rocm-sdk-device-<gfx>` package to the `torch-nightly-rocm` group and to the sources.
-override-dependencies = ["rocm[libraries,device-gfx90a,device-gfx942,device-gfx950]==10.1.*"]
+# one tested: MI250X (gfx90a). For another AMD GPU, add its `device-<gfx>` extra here and its
+# `rocm-sdk-device-<gfx>` package to the `torch-nightly-rocm` group and to the sources.
+override-dependencies = ["rocm[libraries,device-gfx90a]==10.1.*"]
 conflicts = [[{ group = "torch-nightly" }, { group = "torch-nightly-rocm" }, { group = "vllm" }]]
 
 [tool.uv.sources]
@@ -94,8 +92,6 @@ rocm = { index = "pytorch-nightly-rocm" }
 rocm-sdk-core = { index = "pytorch-nightly-rocm", group = "torch-nightly-rocm" }
 rocm-sdk-libraries = { index = "pytorch-nightly-rocm", group = "torch-nightly-rocm" }
 rocm-sdk-device-gfx90a = { index = "pytorch-nightly-rocm", group = "torch-nightly-rocm" }
-rocm-sdk-device-gfx942 = { index = "pytorch-nightly-rocm", group = "torch-nightly-rocm" }
-rocm-sdk-device-gfx950 = { index = "pytorch-nightly-rocm", group = "torch-nightly-rocm" }
 
 [[tool.uv.index]]
 name = "pytorch-nightly"

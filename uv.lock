@@ -18,7 +18,7 @@ prerelease-mode = "allow"
 
 [manifest]
 constraints = [{ name = "nodejs-wheel-binaries", specifier = "<25" }]
-overrides = [{ name = "rocm", extras = ["libraries", "device-gfx90a", "device-gfx942", "device-gfx950"], specifier = "==10.1.*", index = "https://download.pytorch.org/whl/nightly/rocm10.1" }]
+overrides = [{ name = "rocm", extras = ["libraries", "device-gfx90a"], specifier = "==10.1.*", index = "https://download.pytorch.org/whl/nightly/rocm10.1" }]
 
 [[package]]
 name = "absl-py"
@@ -530,11 +530,9 @@ torch-nightly = [
     { name = "triton", version = "3.9.0+gitfc8d31a5", source = { registry = "https://download.pytorch.org/whl/nightly/cu130" } },
 ]
 torch-nightly-rocm = [
-    { name = "rocm", extra = ["device-gfx90a", "device-gfx942", "device-gfx950", "libraries"], marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
+    { name = "rocm", extra = ["device-gfx90a", "libraries"], marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
     { name = "rocm-sdk-core" },
     { name = "rocm-sdk-device-gfx90a" },
-    { name = "rocm-sdk-device-gfx942" },
-    { name = "rocm-sdk-device-gfx950" },
     { name = "rocm-sdk-libraries" },
     { name = "torch", version = "2.16.0.dev20261019+rocm10.1", source = { registry = "https://download.pytorch.org/whl/nightly/rocm10.1" } },
     { name = "triton-rocm" },
@@ -572,8 +570,6 @@ torch-nightly-rocm = [
     { name = "rocm", index = "https://download.pytorch.org/whl/nightly/rocm10.1" },
     { name = "rocm-sdk-core", index = "https://download.pytorch.org/whl/nightly/rocm10.1", conflict = { package = "domyn-forge", group = "torch-nightly-rocm" } },
     { name = "rocm-sdk-device-gfx90a", index = "https://download.pytorch.org/whl/nightly/rocm10.1", conflict = { package = "domyn-forge", group = "torch-nightly-rocm" } },
-    { name = "rocm-sdk-device-gfx942", index = "https://download.pytorch.org/whl/nightly/rocm10.1", conflict = { package = "domyn-forge", group = "torch-nightly-rocm" } },
-    { name = "rocm-sdk-device-gfx950", index = "https://download.pytorch.org/whl/nightly/rocm10.1", conflict = { package = "domyn-forge", group = "torch-nightly-rocm" } },
     { name = "rocm-sdk-libraries", index = "https://download.pytorch.org/whl/nightly/rocm10.1", conflict = { package = "domyn-forge", group = "torch-nightly-rocm" } },
     { name = "torch", specifier = "==2.16.0.dev20261019+rocm10.1", index = "https://download.pytorch.org/whl/nightly/rocm10.1", conflict = { package = "domyn-forge", group = "torch-nightly-rocm" } },
     { name = "triton-rocm", index = "https://download.pytorch.org/whl/nightly/rocm10.1", conflict = { package = "domyn-forge", group = "torch-nightly-rocm" } },
@@ -2413,12 +2409,6 @@ sdist = { url = "https://stable.repo.amd.com/rocm/core/whl-next/rocm/rocm-10.1.0
 device-gfx90a = [
     { name = "rocm-sdk-device-gfx90a", marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
 ]
-device-gfx942 = [
-    { name = "rocm-sdk-device-gfx942", marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
-]
-device-gfx950 = [
-    { name = "rocm-sdk-device-gfx950", marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
-]
 libraries = [
     { name = "rocm-sdk-libraries", marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
 ]
@@ -2440,28 +2430,6 @@ dependencies = [
 ]
 wheels = [
     { url = "https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx90a/rocm_sdk_device_gfx90a-10.1.0-py3-none-linux_x86_64.whl" },
-]
-
-[[package]]
-name = "rocm-sdk-device-gfx942"
-version = "10.1.0"
-source = { registry = "https://download.pytorch.org/whl/nightly/rocm10.1" }
-dependencies = [
-    { name = "rocm-sdk-libraries", marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
-]
-wheels = [
-    { url = "https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx942/rocm_sdk_device_gfx942-10.1.0-py3-none-linux_x86_64.whl" },
-]
-
-[[package]]
-name = "rocm-sdk-device-gfx950"
-version = "10.1.0"
-source = { registry = "https://download.pytorch.org/whl/nightly/rocm10.1" }
-dependencies = [
-    { name = "rocm-sdk-libraries", marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
-]
-wheels = [
-    { url = "https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx950/rocm_sdk_device_gfx950-10.1.0-py3-none-linux_x86_64.whl" },
 ]
 
 [[package]]
@@ -2818,7 +2786,7 @@ dependencies = [
     { name = "fsspec", marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
     { name = "jinja2", marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
     { name = "networkx", marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
-    { name = "rocm", extra = ["device-gfx90a", "device-gfx942", "device-gfx950", "libraries"], marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
+    { name = "rocm", extra = ["device-gfx90a", "libraries"], marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
     { name = "setuptools", version = "84.0.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
     { name = "sympy", marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
     { name = "triton-rocm", marker = "extra == 'group-11-domyn-forge-torch-nightly-rocm' or (extra == 'group-11-domyn-forge-torch-nightly' and extra == 'group-11-domyn-forge-vllm')" },
