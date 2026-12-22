@@ -11,7 +11,7 @@ authors = [
 
 dependencies = [
     "torchtitan==0.3.0",
-    # torchtitan 0.3.0 caps it below 4.8, and 4.2 to 4.7 cap huggingface-hub below 2, which vLLM 0.35 needs. 4.1.1 does not cap huggingface-hub version and it used by the vLLM group.
+    # torchtitan 0.3.0 caps it below 4.8, and 4.2 to 4.7 cap huggingface-hub below 2, which vLLM 0.35 needs. 4.1.1 does not cap huggingface-hub version and it is used by the vLLM group.
     "datasets>=4.1.1",
     "pyarrow",
     # 1.0 drops AddedToken, which torchtitan 0.3.0 imports (components/tokenizer.py).

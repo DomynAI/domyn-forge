@@ -83,6 +83,7 @@ def test_cached_generate_matches_full_forward(hf_model):
     full_logits = hf_model(input_ids=out.sequences, use_cache=False).logits[:, PROMPT_LEN - 1 : -1]
     assert_top_tokens_match(step_logits, full_logits, "cached generate", "full forward")
 
+
 def manual_hidden_states(hf_model: torch.nn.Module, tokens: torch.Tensor) -> list[torch.Tensor]:
     """The embeddings and the output of every decoder layer, with the final norm applied to the last one."""
     # The DomynEdge classes are loaded with `trust_remote_code`, so their attributes are unknown to the type checker.
