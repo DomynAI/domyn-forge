@@ -161,7 +161,14 @@ def torch_varlen_attention_forward(
         k_len = key.shape[1]
         query, key, value = query.flatten(0, 1), key.flatten(0, 1), value.flatten(0, 1)
         cu_seq_q = torch.arange(0, (batch_size + 1) * q_len, q_len, dtype=torch.int32, device=query.device)
-        cu_seq_k = torch.arange(0, (batch_size + 1) * k_len, k_len, dtype=torch.int32, device=query.device)
+        # Since 2.15, torch tries cuDNN first and falls back to flash when cuDNN doesn't support the call. One of
+        # cuDNN's conditions for causal attention is that the query and key offsets are the same tensor, so reuse it
+        # when the lengths match, as torchtitan does in training.
+        cu_seq_k = (
+            cu_seq_q
+            if k_len == q_len
+            else torch.arange(0, (batch_size + 1) * k_len, k_len, dtype=torch.int32, device=query.device)
+        )
         max_q, max_k = q_len, k_len
 
     output = torch.nn.attention.varlen.varlen_attn(

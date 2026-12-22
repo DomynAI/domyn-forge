@@ -261,6 +261,8 @@ def test_vllm_sft_completions_match_references(sft_checkpoint_dir, monkeypatch, 
         dtype="bfloat16",
         model_impl=model_impl,
         max_model_len=4096,
+        # on a GH200 480GB (96 GB HBM3), less than 40% of the total GPU memory is necessary to run the tests.
+        gpu_memory_utilization=0.4,
         enforce_eager=True,
         seed=0,
         # Every position computed from scratch, for the prompt log-probabilities.
