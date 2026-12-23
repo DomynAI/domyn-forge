@@ -59,6 +59,31 @@ def test_chunked_prefill_matches_full_forward(hf_model, pass_mask):
     assert_top_tokens_match(second.logits, full_logits[:, split:], "chunked prefill", "full forward")
 
 
+@torch.no_grad()
+def test_cached_generate_matches_full_forward(hf_model):
+    """Every step of a cached `generate` predicts the tokens of one full forward pass over the generated sequence.
+
+    `generate` hands the cache to `forward` as `cache` since transformers 5.24, `past_key_values` before.
+    """
+    prompt = random_tokens(BATCH_SIZE, PROMPT_LEN)
+    out = hf_model.generate(
+        prompt,
+        attention_mask=torch.ones_like(prompt),
+        max_new_tokens=NEW_TOKENS,
+        min_new_tokens=NEW_TOKENS,
+        do_sample=False,
+        use_cache=True,
+        return_dict_in_generate=True,
+        output_logits=True,
+        pad_token_id=0,
+    )
+    assert out.sequences.shape[1] == PROMPT_LEN + NEW_TOKENS
+
+    step_logits = torch.stack(out.logits, dim=1)
+    full_logits = hf_model(input_ids=out.sequences, use_cache=False).logits[:, PROMPT_LEN - 1 : -1]
+    assert_top_tokens_match(step_logits, full_logits, "cached generate", "full forward")
+
+
 def manual_hidden_states(hf_model: torch.nn.Module, tokens: torch.Tensor) -> list[torch.Tensor]:
     """The embeddings and the output of every decoder layer, with the final norm applied to the last one."""
     # The DomynEdge classes are loaded with `trust_remote_code`, so their attributes are unknown to the type checker.

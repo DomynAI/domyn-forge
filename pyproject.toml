@@ -11,14 +11,16 @@ authors = [
 
 dependencies = [
     "torchtitan==0.3.0",
-    "datasets>=3.6.0",
+    # torchtitan 0.3.0 caps it below 4.8, and 4.2 to 4.7 cap huggingface-hub below 2, which vLLM 0.35 needs. 4.1.1 does not cap huggingface-hub version and it is used by the vLLM group.
+    "datasets>=4.1.1",
     "pyarrow",
     # 1.0 drops AddedToken, which torchtitan 0.3.0 imports (components/tokenizer.py).
     "tokenizers<1.0",
     "tyro",
     "click",
     "rich",
-    "transformers>5.0.0",
+    # 5.24 renamed the cache kwarg the modeling accepts. 5.25 needs huggingface-hub>=2.4: only in the vLLM group.
+    "transformers>=5.24.1",
 ]
 
 [dependency-groups]
@@ -35,6 +37,8 @@ torch-cuda = [
     "torch==2.16.0",
     # torchtitan's varlen attention loads FA3 on Hopper (sm_90, e.g. GH200); A100 uses the FA2 bundled with torch.
     "flash-attn-3==3.0.1",
+    # See `datasets` in the project dependencies.
+    "datasets>=4.7.0",
 ]
 # For AMD GPUs (ROCm), in place of `torch-cuda`:
 # `uv sync --no-group torch-cuda --group torch-rocm`. Brings triton-rocm and the ROCm runtime as wheels.
@@ -49,10 +53,15 @@ torch-rocm = [
     "rocm-sdk-core; platform_machine == 'x86_64'",
     "rocm-sdk-libraries; platform_machine == 'x86_64'",
     "rocm-sdk-device-gfx90a; platform_machine == 'x86_64'",
+    # See `datasets` in the project dependencies.
+    "datasets>=4.7.0",
 ]
 # Serving tests (tests/test_deployed_checkpoint.py): vLLM pins its own torch.
 vllm = [
-    "vllm==0.33.0",
+    "vllm==0.35.0",
+    # vLLM 0.35 needs huggingface-hub>=2. See `datasets` in the project dependencies.
+    "transformers>=5.25.1",
+    "datasets==4.1.1",
 ]
 
 [build-system]
