@@ -29,7 +29,7 @@ vLLM uses a separate environment built from the `vllm` dependency group.
 Create the vLLM environment once:
 
 ```bash
-UV_PROJECT_ENVIRONMENT=.venv-vllm uv sync --group vllm --no-group torch-nightly
+UV_PROJECT_ENVIRONMENT=.venv-vllm uv sync --group vllm --no-group torch-cuda
 ```
 
 Then, on a GPU node:
@@ -72,10 +72,10 @@ srun --account=<account> --partition=boost_usr_prod --qos=boost_qos_dbg \
 ## Running the tests on AMD GPUs (ROCm)
 
 `torch.cuda.is_available()` is true on ROCm, so the GPU tests run there too. Build the environment with the ROCm
-build of the same PyTorch nightly instead of the CUDA one:
+build of PyTorch instead of the CUDA one:
 
 ```bash
-uv sync --no-group torch-nightly --group torch-nightly-rocm
+uv sync --no-group torch-cuda --group torch-rocm
 ```
 
 As an example, on one GCD of an MI250X node:
