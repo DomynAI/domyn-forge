@@ -61,6 +61,28 @@ class TorchDevice(click.ParamType):
         return torch.device(value)
 
 
+def prepend_bos(prompts, bos_token, tokenizer_adds_bos):
+    """Add BOS to raw prompts that do not already start with it.
+
+    Older exports have no BOS post-processor, so tokenizer(prompt) never
+    adds BOS and raw generation degenerates (issue #9). Newer exports do
+    add it, and prepending the string as well would double it, hence
+    ``tokenizer_adds_bos``. Chat-template prompts are not passed here:
+    they already start with the BOS/chat-start token.
+    """
+    if not bos_token or tokenizer_adds_bos:
+        return list(prompts)
+    return [prompt if prompt.startswith(bos_token) else bos_token + prompt for prompt in prompts]
+
+
+def _tokenizer_adds_bos(tokenizer):
+    """Whether tokenizer(text) already prepends the declared BOS id."""
+    if tokenizer.bos_token_id is None:
+        return False
+    probe = tokenizer("a", add_special_tokens=True)["input_ids"]
+    return bool(probe) and probe[0] == tokenizer.bos_token_id
+
+
 @click.command()
 @click.option("--input-dir", "input_dir", type=click.Path(), required=True, help="Input directory with HF checkpoint.")
 @click.option("--device", "device", type=TorchDevice(), default="cuda", help="Device to run the model on.")
@@ -154,7 +176,7 @@ def main(
         )
         if apply_chat_template
         else tokenizer(
-            prompts,
+            prepend_bos(prompts, tokenizer.bos_token, _tokenizer_adds_bos(tokenizer)),
             return_token_type_ids=False,
             return_tensors="pt",
             padding=True,
