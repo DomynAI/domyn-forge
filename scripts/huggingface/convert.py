@@ -220,6 +220,62 @@ def save_model(
     warnings.resetwarnings()
 
 
+def _declared_bos_token(tokenizer_dir):
+    """BOS string declared by the source tokenizer, or None.
+
+    tokenizer_config.json wins: the post-training tokenizer declares
+    ``<|im_start|>`` there while its special_tokens_map.json still says
+    ``<|beginoftext|>``, and generation_config.json agrees with the config
+    (bos_token_id 115258). Reading it keeps this correct if BOS changes.
+    """
+    config_path = pathlib.Path(tokenizer_dir) / "tokenizer_config.json"
+    if config_path.exists():
+        bos = json.loads(config_path.read_text()).get("bos_token")
+        if isinstance(bos, dict):
+            bos = bos.get("content")
+        if bos:
+            return bos
+    return None
+
+
+def enable_bos(tokenizer_dir, output_dir):
+    """Write a BOS TemplateProcessing post-processor into the exported tokenizer.
+
+    The post-training tokenizer declares a BOS token but ships no
+    post-processor, so ``tokenizer(text)`` never adds it and raw-text
+    generation degenerates (issue #9). Pre- and mid-training tokenizers
+    already carry this post-processor, so this is a no-op for them, and
+    for any export that already has a post-processor. The source
+    tokenizer is left alone; only ``output_dir/tokenizer.json`` changes.
+
+    Returns True if the exported tokenizer.json was modified.
+    """
+    bos = _declared_bos_token(tokenizer_dir)
+    if not bos:
+        return False
+    exported = pathlib.Path(output_dir) / "tokenizer.json"
+    tokenizer_json = json.loads(exported.read_text())
+    if tokenizer_json.get("post_processor") is not None:
+        return False
+    bos_ids = [t["id"] for t in tokenizer_json.get("added_tokens", []) if t["content"] == bos]
+    if not bos_ids:
+        return False
+    special = {"SpecialToken": {"id": bos, "type_id": 0}}
+    tokenizer_json["post_processor"] = {
+        "type": "TemplateProcessing",
+        "single": [special, {"Sequence": {"id": "A", "type_id": 0}}],
+        "pair": [
+            special,
+            {"Sequence": {"id": "A", "type_id": 0}},
+            {"SpecialToken": {"id": bos, "type_id": 0}},
+            {"Sequence": {"id": "B", "type_id": 1}},
+        ],
+        "special_tokens": {bos: {"id": bos, "ids": bos_ids, "tokens": [bos]}},
+    }
+    exported.write_text(json.dumps(tokenizer_json, indent=2))
+    return True
+
+
 def save_tokenizer(console, tokenizer_dir, output_dir):
     """Copy tokenizer configuration and vocabulary files to output directory.
 
@@ -238,6 +294,7 @@ def save_tokenizer(console, tokenizer_dir, output_dir):
     shutil.copyfile(tokenizer_dir / "generation_config.json", output_dir / "generation_config.json")
     if (tokenizer_dir / "chat_template.jinja").exists():
         shutil.copyfile(tokenizer_dir / "chat_template.jinja", output_dir / "chat_template.jinja")
+    enable_bos(tokenizer_dir, output_dir)
     console.print("done.")
 
 
